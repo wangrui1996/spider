@@ -243,6 +243,7 @@ setup_udp_nat() {
     remove_udp_nat
 
     ipt -t nat -N "$UDP_NAT_CHAIN"
+    ipt -t nat -A "$UDP_NAT_CHAIN" -s "$LAN_CIDR" ! -d "$LAN_CIDR" -p icmp -j MASQUERADE
     ipt -t nat -A "$UDP_NAT_CHAIN" ! -o "$LAN_IF" -j RETURN
     ipt -t nat -A "$UDP_NAT_CHAIN" ! -s "$LAN_CIDR" -j RETURN
     ipt -t nat -A "$UDP_NAT_CHAIN" -d "$LAN_CIDR" -j RETURN
