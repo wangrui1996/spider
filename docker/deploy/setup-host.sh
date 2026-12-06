@@ -8,14 +8,44 @@ SCRIPT_DIR="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"
 ENV_FILE="$SCRIPT_DIR/.env"
 [ -f "$ENV_FILE" ] || { echo "找不到环境配置: $ENV_FILE" >&2; exit 1; }
 
+# 未配置 ROUTER_MODE 时保持原有旁路由行为。
+ROUTER_MODE="$(sed -n 's/^ROUTER_MODE=//p' "$ENV_FILE" | tail -n 1)"
+ROUTER_MODE="${ROUTER_MODE:-bypass}"
+case "$ROUTER_MODE" in
+    bypass|gateway) ;;
+    *) echo "ROUTER_MODE 只能是 bypass 或 gateway" >&2; exit 1 ;;
+esac
+
 # 从 .env 中读取 LAN_IF；只允许 Linux 常见网卡名字符。
 LAN_IF="$(sed -n 's/^LAN_IF=//p' "$ENV_FILE" | tail -n 1)"
-LAN_IF="${LAN_IF:-eth0}"
+if [ "$ROUTER_MODE" = "gateway" ]; then
+    LAN_IF="${LAN_IF:-br-lan}"
+else
+    LAN_IF="${LAN_IF:-eth0}"
+fi
 case "$LAN_IF" in
     *[!a-zA-Z0-9_.:-]*|'') echo "无效网卡名: $LAN_IF" >&2; exit 1 ;;
 esac
 
 ip link show dev "$LAN_IF" >/dev/null 2>&1 || { echo "网卡不存在: $LAN_IF" >&2; exit 1; }
+
+# 主路由：不修改宿主机的网关、DHCP、NAT 或 sysctl，仅检查运行条件。
+if [ "$ROUTER_MODE" = "gateway" ]; then
+    LAN_IP="$(sed -n 's/^LAN_IP=//p' "$ENV_FILE" | tail -n 1)"
+    [ -n "$LAN_IP" ] || { echo "请设置 LAN_IP" >&2; exit 1; }
+    ip -o -4 addr show dev "$LAN_IF" | grep -Fq "inet $LAN_IP/" || {
+        echo "网卡 $LAN_IF 未配置地址 $LAN_IP" >&2; exit 1;
+    }
+    [ "$(cat /proc/sys/net/ipv4/ip_forward)" = "1" ] || {
+        echo "主路由未开启 IPv4 转发" >&2; exit 1;
+    }
+    [ -n "$(ip -4 route show default)" ] || {
+        echo "主路由尚无 IPv4 默认路由，请检查 WAN 配置" >&2; exit 1;
+    }
+    echo "主路由环境检查通过：$LAN_IF/$LAN_IP；默认路由和 NAT 由宿主机管理。"
+    ip -4 route show default
+    exit 0
+fi
 
 # 单网卡旁路由：通过 DHCP 获取地址；可选地指定比 DHCP 默认路由优先的网关。
 # 路由状态仅记录本脚本添加的默认路由，不改写其他静态路由。
@@ -24,7 +54,7 @@ STATE_DIR="/var/lib/transparent-proxy"
 STATE_FILE="$STATE_DIR/gateway-route-$LAN_IF.state"
 ROUTE_METRIC=1
 
-# 两种模式都需要同步 NetworkManager；未设置上游网关时恢复 DHCP 默认路由。
+# 旁路由需要同步 NetworkManager；未设置上游网关时恢复 DHCP 默认路由。
 command -v nmcli >/dev/null 2>&1 || { echo "切换默认网关需要 NetworkManager（nmcli）" >&2; exit 1; }
 NM_CONNECTION="$(nmcli -g GENERAL.CONNECTION device show "$LAN_IF")"
 [ -n "$NM_CONNECTION" ] && [ "$NM_CONNECTION" != "--" ] || { echo "NetworkManager 没有管理网卡 $LAN_IF" >&2; exit 1; }

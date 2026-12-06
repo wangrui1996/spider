@@ -1,8 +1,13 @@
 #!/bin/sh
 set -eu
 
+ROUTER_MODE="${ROUTER_MODE:-bypass}"
 IPTABLES_BIN="${IPTABLES_BIN:-iptables}"
-LAN_IF="${LAN_IF:-eth1}"
+if [ "$ROUTER_MODE" = "gateway" ]; then
+    LAN_IF="${LAN_IF:-br-lan}"
+else
+    LAN_IF="${LAN_IF:-eth1}"
+fi
 LAN_IP="${LAN_IP:-192.168.8.11}"
 LAN_CIDR="${LAN_CIDR:-192.168.8.0/24}"
 ENPROXY_PORT="${ENPROXY_PORT:-28080}"
@@ -16,6 +21,7 @@ NAT_CHAIN="TP_ENPROXY"
 LEGACY_NAT_CHAIN="TP_REDSOCKS"
 FWD_CHAIN="TP_ENPROXY_FWD"
 LEGACY_FWD_CHAIN="TP_REDSOCKS_FWD"
+STARTUP_CHAIN="TP_ENPROXY_START"
 UDP_NAT_CHAIN="TP_ENPROXY_UDP"
 LEGACY_UDP_NAT_CHAIN="TP_REDSOCKS_UDP"
 INPUT_CHAIN="TP_ENPROXY_IN"
@@ -105,25 +111,49 @@ remove_input_guard() {
     remove_input_chain "$LEGACY_INPUT_CHAIN"
 }
 
-# 重启时在清理旧链前先放置临时 TCP 防直连规则。
-# 规则独立于自定义链，即使旧链被删除也仍会生效。
-startup_guard_exists() {
+# 旁路由保留原临时防护；主路由使用与正式 FORWARD 相同的绕过规则。
+legacy_startup_guard_exists() {
     ipt -t filter -C FORWARD -i "$LAN_IF" -s "$LAN_CIDR" -p tcp ! -d "$LAN_CIDR" \
         -m comment --comment "$STARTUP_COMMENT" -j REJECT --reject-with tcp-reset >/dev/null 2>&1
 }
 
+gateway_startup_guard_exists() {
+    ipt -t filter -C FORWARD -m comment --comment "$STARTUP_COMMENT" -j "$STARTUP_CHAIN" >/dev/null 2>&1
+}
+
+startup_guard_exists() {
+    legacy_startup_guard_exists || gateway_startup_guard_exists
+}
+
 install_startup_guard() {
-    if ! startup_guard_exists; then
+    if [ "$ROUTER_MODE" = "gateway" ]; then
+        if ! gateway_startup_guard_exists; then
+            if ipt -t filter -L "$STARTUP_CHAIN" -n >/dev/null 2>&1; then
+                ipt -t filter -F "$STARTUP_CHAIN"
+                ipt -t filter -X "$STARTUP_CHAIN"
+            fi
+            ipt -t filter -N "$STARTUP_CHAIN"
+            add_gateway_forward_rules "$STARTUP_CHAIN"
+            ipt -t filter -I FORWARD 1 -m comment --comment "$STARTUP_COMMENT" -j "$STARTUP_CHAIN"
+        fi
+    elif ! legacy_startup_guard_exists; then
         ipt -t filter -I FORWARD 1 -i "$LAN_IF" -s "$LAN_CIDR" -p tcp ! -d "$LAN_CIDR" \
             -m comment --comment "$STARTUP_COMMENT" -j REJECT --reject-with tcp-reset
     fi
 }
 
 remove_startup_guard() {
-    while startup_guard_exists; do
+    while legacy_startup_guard_exists; do
         ipt -t filter -D FORWARD -i "$LAN_IF" -s "$LAN_CIDR" -p tcp ! -d "$LAN_CIDR" \
             -m comment --comment "$STARTUP_COMMENT" -j REJECT --reject-with tcp-reset || return 1
     done
+    while gateway_startup_guard_exists; do
+        ipt -t filter -D FORWARD -m comment --comment "$STARTUP_COMMENT" -j "$STARTUP_CHAIN" || return 1
+    done
+    if ipt -t filter -L "$STARTUP_CHAIN" -n >/dev/null 2>&1; then
+        ipt -t filter -F "$STARTUP_CHAIN" || return 1
+        ipt -t filter -X "$STARTUP_CHAIN" || return 1
+    fi
 }
 
 cleanup_all() {
@@ -140,7 +170,7 @@ verify_cleanup() {
             return 1
         fi
     done
-    for chain in "$FWD_CHAIN" "$LEGACY_FWD_CHAIN" "$INPUT_CHAIN" "$LEGACY_INPUT_CHAIN"; do
+    for chain in "$FWD_CHAIN" "$LEGACY_FWD_CHAIN" "$INPUT_CHAIN" "$LEGACY_INPUT_CHAIN" "$STARTUP_CHAIN"; do
         if ipt -t filter -L "$chain" -n >/dev/null 2>&1; then
             log "ERROR: 清理后仍存在 filter 链：$chain"
             return 1
@@ -165,11 +195,15 @@ cleanup_runtime() {
 
     if [ "$KEEP_FAIL_CLOSED" = "1" ]; then
         # 保留 UDP 直连/SNAT、公网 TCP FORWARD 拒绝规则，以及 enproxy 端口的 LAN 访问限制。
-        log "TCP NAT 已停止；公网 TCP 转发仍被阻断，UDP SNAT 和 enproxy INPUT 访问限制继续保留。"
+        if [ "$ROUTER_MODE" = "gateway" ]; then
+            log "TCP NAT 已停止；保留已建立的 TCP 防直连及 INPUT 保护，直连 NAT 由宿主机管理。"
+        else
+            log "TCP NAT 已停止；公网 TCP 转发仍被阻断，UDP SNAT 和 enproxy INPUT 访问限制继续保留。"
+        fi
         if startup_guard_exists; then
             log "WARNING: 启动时的临时防直连规则仍在，成功重启后会自动撤销。"
         fi
-        log "彻底卸载所有规则：先停止服务，再执行 docker compose run --rm -e ACTION=cleanup transparent-proxy"
+        log "彻底卸载所有规则：先停止服务，再执行 docker compose run --rm --no-deps -e ACTION=cleanup netfilter"
     else
         remove_input_guard
         remove_udp_nat
@@ -229,6 +263,10 @@ setup_nat() {
     # DNS 不交给透明 TCP 代理，TCP 53 保持直连；UDP 本来不会命中 TCP REDIRECT。
     ipt -t nat -A "$NAT_CHAIN" -p tcp --dport 53 -j RETURN
 
+    # 主路由的 WAN 地址等本机地址也不进入透明代理。
+    if [ "$ROUTER_MODE" = "gateway" ]; then
+        ipt -t nat -A "$NAT_CHAIN" -m addrtype --dst-type LOCAL -j RETURN
+    fi
     add_bypass_rules nat "$NAT_CHAIN"
 
     # TCP 直接交给 Host 网络模式的 enproxy，不再经过 redsocks。
@@ -257,7 +295,7 @@ setup_udp_nat() {
 # Docker 可能将宿主机 FORWARD 默认策略设为 DROP。
 # 放行非 TCP 原路及回程、内网绕过流量；公网 TCP 若未被 REDIRECT 到本机 INPUT，
 # 则拒绝转发，避免代理服务停止后 TCP 流量意外直连。
-setup_forward_rules() {
+setup_bypass_forward_rules() {
     remove_forward
 
     ipt -t filter -N "$FWD_CHAIN"
@@ -288,6 +326,23 @@ setup_forward_rules() {
     # 已匹配 LAN 接口/来源/出口，剩余 ICMP、GRE、ESP 等非 TCP 流量正常转发。
     ipt -t filter -A "$FWD_CHAIN" -j ACCEPT
 
+    ipt -t filter -I FORWARD 1 -m comment --comment "$FWD_COMMENT" -j "$FWD_CHAIN"
+}
+
+# 主路由：不限制 WAN 出接口，不主动放行或配置 SNAT。
+# 非代理流量 RETURN，由宿主机的 fw4 等原有防火墙继续处理。
+add_gateway_forward_rules() {
+    ipt -t filter -A "$1" ! -i "$LAN_IF" -j RETURN
+    ipt -t filter -A "$1" ! -s "$LAN_CIDR" -j RETURN
+    add_bypass_rules filter "$1"
+    ipt -t filter -A "$1" -p tcp --dport 53 -j RETURN
+    ipt -t filter -A "$1" -p tcp -j REJECT --reject-with tcp-reset
+}
+
+setup_gateway_forward_rules() {
+    remove_forward
+    ipt -t filter -N "$FWD_CHAIN"
+    add_gateway_forward_rules "$FWD_CHAIN"
     ipt -t filter -I FORWARD 1 -m comment --comment "$FWD_COMMENT" -j "$FWD_CHAIN"
 }
 
@@ -346,6 +401,11 @@ main() {
     command -v ip >/dev/null 2>&1 || die "找不到 ip 命令"
     command -v ss >/dev/null 2>&1 || die "找不到 ss 命令"
 
+    case "$ROUTER_MODE" in
+        bypass|gateway) ;;
+        *) die "ROUTER_MODE 只能是 bypass 或 gateway" ;;
+    esac
+
     if [ "${ACTION:-run}" = "cleanup" ]; then
         cleanup_all
         remove_startup_guard
@@ -371,15 +431,16 @@ main() {
 
     ip link show dev "$LAN_IF" >/dev/null 2>&1 || die "网卡不存在：$LAN_IF"
 
-    log "iptables 后端：$("$IPTABLES_BIN" --version)"
+    log "路由模式：$ROUTER_MODE；iptables 后端：$("$IPTABLES_BIN" --version)"
     log "等待网卡 $LAN_IF/$LAN_IP 就绪..."
     wait_for_lan_ip
 
     # UDP 直连需要宿主机内核启用转发。
     [ "$(cat /proc/sys/net/ipv4/ip_forward)" = "1" ] || die "需要宿主机 net.ipv4.ip_forward=1；请先执行 sudo ./setup-host.sh"
 
-    if [ "$(cat /proc/sys/net/ipv4/conf/all/send_redirects)" != "0" ] || \
-       [ "$(cat "/proc/sys/net/ipv4/conf/$LAN_IF/send_redirects")" != "0" ]; then
+    if [ "$ROUTER_MODE" = "bypass" ] && { \
+       [ "$(cat /proc/sys/net/ipv4/conf/all/send_redirects)" != "0" ] || \
+       [ "$(cat "/proc/sys/net/ipv4/conf/$LAN_IF/send_redirects")" != "0" ]; }; then
         log "WARNING: ICMP Redirect 未完全关闭，建议执行 sudo ./setup-host.sh"
     fi
 
@@ -393,9 +454,17 @@ main() {
     cleanup_all
 
     # 新 FORWARD 规则就绪后才撤销临时防护；随后继续初始化其它规则。
-    setup_forward_rules
-    remove_startup_guard
-    setup_udp_nat
+    case "$ROUTER_MODE" in
+        bypass)
+            setup_bypass_forward_rules
+            remove_startup_guard
+            setup_udp_nat
+            ;;
+        gateway)
+            setup_gateway_forward_rules
+            remove_startup_guard
+            ;;
+    esac
     setup_input_guard
 
     log "等待 enproxy 监听 TCP 端口 $ENPROXY_PORT..."
@@ -406,7 +475,12 @@ main() {
 
     log "透明 TCP 代理已启动。"
     log "LAN: $LAN_IF $LAN_CIDR；enproxy: $LAN_IP:$ENPROXY_PORT"
-    log "TCP NAT: $NAT_CHAIN -> $ENPROXY_PORT；非 TCP SNAT: $UDP_NAT_CHAIN；FORWARD: $FWD_CHAIN"
+    log "TCP NAT: $NAT_CHAIN -> $ENPROXY_PORT；FORWARD: $FWD_CHAIN"
+    if [ "$ROUTER_MODE" = "bypass" ]; then
+        log "直连 SNAT: $UDP_NAT_CHAIN"
+    else
+        log "直连 NAT 和转发放行由宿主机管理。"
+    fi
     log "普通 HTTP 代理与透明 TCP 连接共用 enproxy HTTP 入站；本容器不再启动 redsocks。"
 
     # 监控监听端口；若 enproxy 停止，则撤销 REDIRECT 并保留 fail-closed 规则。
