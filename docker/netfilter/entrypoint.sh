@@ -336,7 +336,7 @@ add_gateway_forward_rules() {
     ipt -t filter -A "$1" ! -s "$LAN_CIDR" -j RETURN
     add_bypass_rules filter "$1"
     ipt -t filter -A "$1" -p tcp --dport 53 -j RETURN
-    ipt -t filter -A "$1" -p tcp -j REJECT --reject-with tcp-reset
+    ipt -t filter -A "$1" -p tcp -m conntrack --ctdir ORIGINAL -j REJECT --reject-with tcp-reset
 }
 
 setup_gateway_forward_rules() {
@@ -380,7 +380,8 @@ wait_for_lan_ip() {
 }
 
 enproxy_is_listening() {
-    ss -H -lnt "sport = :$ENPROXY_PORT" 2>/dev/null | grep -q .
+    # 连接实际 LAN IPv4 地址，同时兼容 IPv4 监听和可接受 IPv4 的双栈监听。
+    timeout 1 bash -c 'exec 3<>"/dev/tcp/$1/$2"' _ "$LAN_IP" "$ENPROXY_PORT" 2>/dev/null
 }
 
 wait_for_enproxy() {
@@ -399,7 +400,8 @@ wait_for_enproxy() {
 main() {
     command -v "$IPTABLES_BIN" >/dev/null 2>&1 || die "找不到 iptables 命令：$IPTABLES_BIN"
     command -v ip >/dev/null 2>&1 || die "找不到 ip 命令"
-    command -v ss >/dev/null 2>&1 || die "找不到 ss 命令"
+    command -v bash >/dev/null 2>&1 || die "找不到 bash 命令"
+    command -v timeout >/dev/null 2>&1 || die "找不到 timeout 命令"
 
     case "$ROUTER_MODE" in
         bypass|gateway) ;;
