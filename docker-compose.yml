@@ -1,6 +1,7 @@
 services:
   spider:
-    image: spider:${IMAGE_VERSION:?IMAGE_VERSION is required}-linux-${IMAGE_ARCH:?IMAGE_ARCH is required}
+    image: spider:${IMAGE_VERSION:-v0.1.0}-linux-${IMAGE_ARCH:-x64}
+    pull_policy: never
     container_name: spider
     restart: unless-stopped
     network_mode: host
@@ -10,7 +11,8 @@ services:
       - ./config:/etc/spider:ro
 
   netfilter:
-    image: netfilter:${IMAGE_VERSION:?IMAGE_VERSION is required}-linux-${IMAGE_ARCH:?IMAGE_ARCH is required}
+    image: netfilter:${IMAGE_VERSION:-v0.1.0}-linux-${IMAGE_ARCH:-x64}
+    pull_policy: never
     container_name: netfilter
     restart: unless-stopped
 
