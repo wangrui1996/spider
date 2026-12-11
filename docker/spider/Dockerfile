@@ -26,8 +26,5 @@ RUN apt-get update \
 COPY bin/spider /usr/bin/spider
 RUN chmod +x /usr/bin/spider
 
-# 继续使用既有配置挂载路径，避免影响部署。
-RUN mkdir -p /etc/spider
-
 WORKDIR /etc/spider
 CMD ["/usr/bin/spider", "/etc/spider/config.json"]
