@@ -10,8 +10,6 @@ RUN apt-get update \
        coreutils \
     && rm -rf /var/lib/apt/lists/*
 
-COPY entrypoint.sh /usr/local/sbin/entrypoint.sh
-
-RUN chmod 0755 /usr/local/sbin/entrypoint.sh
+COPY --chmod=0755 entrypoint.sh /usr/local/sbin/entrypoint.sh
 
 ENTRYPOINT ["/usr/local/sbin/entrypoint.sh"]
