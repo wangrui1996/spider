@@ -1,0 +1,47 @@
+services:
+  spider:
+    image: spider:${IMAGE_VERSION:-v0.1.1}-linux-${IMAGE_ARCH:-x64}
+    pull_policy: never
+    container_name: spider
+    restart: unless-stopped
+    network_mode: host
+    dns:
+      - 127.0.0.1
+    volumes:
+      - ./config:/etc/spider:ro
+
+  netfilter:
+    image: netfilter:${IMAGE_VERSION:-v0.1.1}-linux-${IMAGE_ARCH:-x64}
+    pull_policy: never
+    container_name: netfilter
+    restart: unless-stopped
+
+    network_mode: host
+    init: true
+
+    cap_drop:
+      - ALL
+    cap_add:
+      - NET_ADMIN
+
+    security_opt:
+      - no-new-privileges:true
+
+    read_only: true
+    tmpfs:
+      - /run:rw,nosuid,nodev,size=16m
+      - /tmp:rw,nosuid,nodev,size=16m
+
+    env_file:
+      - .env
+
+    depends_on:
+      - spider
+
+    stop_grace_period: 30s
+
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"

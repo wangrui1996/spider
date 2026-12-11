@@ -1,0 +1,40 @@
+
+{
+  "log": {
+    "level": "info",
+    "path": "",
+    "access": ""
+  },
+  "web": {
+    "enabled": false
+  },
+  "inbounds": [
+    {
+      "tag": "local-http",
+      "listen": "10.44.0.1:18080",
+      "protocol": "http",
+      "http": {
+        "auth_required": false,
+        "sniff": true
+      },
+      "rate_limit": {
+        "up_kbps": 0,
+        "down_kbps": 0
+      }
+    }
+  ],
+  "dns": {
+    "cache_ttl": "60s"
+  },
+  "outbounds": [],
+  "accounts": [],
+  "route": [
+    {
+      "type": "proxy",
+      "inbound": ["local-http"],
+      "rule": {
+        "default_outbound": "freedom"
+      }
+    }
+  ]
+}
