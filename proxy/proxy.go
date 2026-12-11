@@ -6,4 +6,4 @@ import (
 
 var Logger = common.Log
 
-const VERSION = "v0.1.0-beta"
+const VERSION = "v0.1.1"

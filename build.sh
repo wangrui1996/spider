@@ -2,7 +2,7 @@
 set -euo pipefail
 
 PROJECT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-VERSION="${VERSION:-v0.1.0}"
+VERSION="${VERSION:-v0.1.1}"
 BIN_DIR="$PROJECT_DIR/build/cmd"
 IMAGE_DIR="${1:-$PROJECT_DIR/build/images}"
 
