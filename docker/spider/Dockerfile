@@ -23,8 +23,7 @@ RUN apt-get update \
     && rm -rf /var/lib/apt/lists/*
 
 # 复制 spider 到 /usr/bin
-COPY bin/spider /usr/bin/spider
-RUN chmod +x /usr/bin/spider
+COPY --chmod=0755 bin/spider /usr/bin/spider
 
 WORKDIR /etc/spider
 CMD ["/usr/bin/spider", "/etc/spider/config.json"]
