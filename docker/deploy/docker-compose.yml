@@ -4,8 +4,10 @@ services:
     container_name: spider
     restart: unless-stopped
     network_mode: host
+    dns:
+      - 127.0.0.1
     volumes:
-      - ./config:/etc/proxy:ro
+      - ./config:/etc/spider:ro
 
   netfilter:
     image: netfilter:${IMAGE_VERSION:?IMAGE_VERSION is required}-linux-${IMAGE_ARCH:?IMAGE_ARCH is required}
