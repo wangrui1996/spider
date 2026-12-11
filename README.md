@@ -1,16 +1,15 @@
-# enproxy
+# spider
 
-> 使用 Go 编写的轻量级、多入站、多出站 TCP 代理与中继服务。
->
-> 当前源码版本：`v0.1.0-beta`。本文档根据当前提供的源码整理，优先描述**已经实现的行为**，而非规划中的功能。
+spider 是使用 Go 编写的多入站、多出站 TCP 代理。应用可以显式使用 HTTP/CONNECT 或 Shadowsocks，也可以由 Linux 网关将局域网 IPv4 TCP 连接重定向到同一个 HTTP 入站。UDP、ICMP 等非 TCP 流量由宿主机转发。
 
-enproxy 将连接接入、协议处理、路由选择、出站拨号与双向转发分别封装在不同模块中。可以用作固定目标 TCP 中继、HTTP/HTTPS 正向代理，或传统 AEAD Shadowsocks TCP 代理；支持自定义 AES-GCM 外层加密、账号认证、限速、流量统计，以及基于域名、IP 和本地规则文件的分流。
+**版本** `v0.1.1`
 
 ## 目录
 
 - [主要功能](#主要功能)
 - [架构与连接流程](#架构与连接流程)
 - [运行环境与快速开始](#运行环境与快速开始)
+- [Docker 网关部署](#docker-网关部署)
 - [配置说明](#配置说明)
 - [路由与规则文件](#路由与规则文件)
 - [典型配置](#典型配置)
@@ -28,6 +27,7 @@ enproxy 将连接接入、协议处理、路由选择、出站拨号与双向转
 | 入站协议 | `tcp`、`http`、`shadowsocks` |
 | 自定义出站协议 | `tcp`、`http`、`shadowsocks` |
 | 内置出站 | `freedom`（直连目标）、`blackhole`（丢弃/关闭连接） |
+| 透明 TCP | Linux NAT REDIRECT 配合 HTTP 入站的 `sniff`，按 HTTP Host、TLS SNI 或原始目标 IP 分流 |
 | TCP 中继 | 通过 `relay` 路由，将一个 TCP 入站连接至固定 TCP 出站 |
 | HTTP 代理 | 普通 HTTP 请求转发、HTTPS `CONNECT` 隧道、可选 HTTP Basic 认证 |
 | Shadowsocks | 传统 AEAD TCP 入站与出站，支持三种加密方法；**不支持 UDP** |
@@ -36,54 +36,16 @@ enproxy 将连接接入、协议处理、路由选择、出站拨号与双向转
 | 带宽限制 | 按入站端口、按账号分别设置上传/下载速率；采用令牌桶 |
 | 路由分流 | 按入站标签与目标域名/IP 匹配，支持配置内规则及本地文件 |
 | 规则集 | 解析 `Loyalsoldier/clash-rules` 使用的部分 `payload:` 列表格式，以及纯文本逐行规则 |
-| DNS | 基于系统 DNS 解析，支持可选 TTL 缓存、同名并发查询合并及多 IP 轮换尝试 |
+| DNS | 基于系统 DNS 解析，支持可选 TTL 缓存、同名并发查询合并、可选磁盘缓存和双栈 Happy Eyeballs 拨号 |
 | 流量统计 | 端口和用户累计统计、近实时采样、小时/日/月历史桶 |
 | Web | 已有可选 WebServer 初始化、启动和关闭接入；具体页面/API 请以仓库中的 `web/` 模块为准 |
 | 生命周期 | 统一初始化组件、启动监听、响应停止信号、关闭活动连接并回收资源 |
-
-> **范围说明：** 当前项目不是 SOCKS5、TUN/TAP、透明网关或完整 Clash 内核；仅凭部署一个 HTTP 代理，不会自动接管局域网设备的所有网络流量。
 
 ## 架构与连接流程
 
 ### 模块关系
 
-```text
-                     配置文件 (JSON)
-                            │
-                            ▼
-                    config.Load / Validate
-                            │
-                            ▼
-                       ProxyManager
-          ┌─────────────────┼────────────────────┐
-          │                 │                    │
-       Inbound           Account              DNS / Stat / Web
-          │              Manager                Managers
-          ▼
-    TCP 连接接入
-          │
-          ├─ 可选 ENPA 外层认证
-          ├─ 端口及账号限速
-          ├─ 流量计数
-          └─ 可选 AES-GCM 流解码
-          │
-          ▼
-   Protocol Handler (TCP / HTTP / Shadowsocks)
-          │  解析代理目标（TCP relay 无动态目标）
-          ▼
-      Route Manager
-          │  按 inbound tag、目标域名/IP 选择出口标签
-          ▼
-     Outbound Manager
-          │  freedom / blackhole / tcp / http / shadowsocks
-          ▼
-     Outbound Dialer + DNS
-          │  可选上游认证与 AES-GCM 加密包装
-          ▼
-         Core Relay
-          │
-          └─ 双向复制、半关闭、连接结束后的资源回收
-```
+入站接收 TCP 连接，按配置完成认证、限速和流量计数。协议处理器提取目标，路由管理器选择出站，再由出站拨号器建立连接并双向转发。透明连接由 Linux 提供原始目标地址。
 
 ### 两类路由
 
@@ -101,28 +63,29 @@ enproxy 将连接接入、协议处理、路由选择、出站拨号与双向转
 
 ## 运行环境与快速开始
 
-### 准备
-
-- Go 工具链，以及项目对应的 `go.mod`/`go.sum` 依赖。源码使用了 `atomic.Pointer` 等较新 API，Go 至少应支持 Go 1.19；实际建议遵循仓库 `go.mod` 指定的版本。
-- 支持 TCP 网络通信的运行环境，例如 Linux、树莓派 Raspberry Pi OS 或其他可运行 Go 二进制的系统。
-- 一个 UTF-8 编码的标准 JSON 配置文件。**JSON 不支持注释及尾随逗号。**
-
-下面假定在含有 `enProxy.go`（`package main`）和 `go.mod` 的**仓库根目录**执行命令。
-
-### 编译
+在完整仓库根目录使用 Go 1.26.0 或兼容的更新工具链。单独编译当前平台的可执行文件只需要 Go。
 
 ```bash
 go mod download
-go build -o enproxy .
+go build -o spider ./cmd
 ```
 
-树莓派 64 位 Linux 可交叉编译（在安装相应 Go 工具链的机器上）：
+### 构建发布产物
+
+在 x86-64 构建机安装 Bash、Go、Docker Engine 和 Buildx，并确保构建器能执行 Linux ARM64 镜像的构建步骤。运行一次脚本即生成下表全部产物。脚本默认版本为 `v0.1.1`，可通过环境变量 `VERSION` 设置镜像标签和归档名。
 
 ```bash
-GOOS=linux GOARCH=arm64 CGO_ENABLED=0 go build -o enproxy-linux-arm64 .
+bash build.sh
 ```
 
-> 本次提供的源码摘录未包含 `go.mod`、`go.sum` 或完整 `web/` 目录，因此上述命令是仓库结构齐备时的标准编译方式，不表示这份摘录本身可独立完成编译。
+| 目标平台 | 可执行文件（build/cmd/） | Docker 归档（build/images/） |
+| --- | --- | --- |
+| Linux x64 | `spider-linux-x64` | `spider-v0.1.1-linux-x64.tar`、`netfilter-v0.1.1-linux-x64.tar` |
+| Linux ARM64 | `spider-linux-arm64` | `spider-v0.1.1-linux-arm64.tar`、`netfilter-v0.1.1-linux-arm64.tar` |
+| Windows x64 | `spider-windows-x64.exe` | — |
+| Windows ARM64 | `spider-windows-arm64.exe` | — |
+
+可用 `bash build.sh /path/to/images` 指定镜像归档目录。x64 镜像自动载入构建机的 Docker Engine，ARM64 设备使用对应 tar 文件执行 `docker load`。
 
 ### 最小 HTTP 代理示例
 
@@ -159,7 +122,7 @@ GOOS=linux GOARCH=arm64 CGO_ENABLED=0 go build -o enproxy-linux-arm64 .
 启动：
 
 ```bash
-./enproxy config.json
+./spider config.json
 ```
 
 测试 HTTP 与 HTTPS 代理：
@@ -170,6 +133,87 @@ curl -x http://127.0.0.1:18080 -I https://example.com/
 ```
 
 第二个请求通过 HTTP `CONNECT` 建立 HTTPS 隧道，不会在代理中解密客户端与目标站点之间的 TLS 内容。默认情况下入口程序未传参数时读取当前工作目录的 `config.json`。可通过 `Ctrl+C` 或 `SIGTERM` 触发关闭。
+
+## Docker 网关部署
+
+`spider` 容器负责代理，`netfilter` 容器使用宿主机网络和 `NET_ADMIN` 设置 IPv4 防火墙规则。仅需显式代理时，准备好配置和 spider 镜像后，可单独运行 `docker compose up -d spider`。Compose 将 DNS 指向 `127.0.0.1`，请确认宿主机在该地址提供 DNS 服务，或将 Compose 的 `dns` 改为可用的解析器。
+
+### 选择部署模式
+
+在目标机的仓库根目录，将对应模板复制为 `.env`，按实际网络修改。两份模板的 `IMAGE_ARCH` 均为 `x64`，64 位树莓派及 R4S 需要改为 `arm64`。
+
+| 设置 | 单网卡旁路由 | OpenWrt / FriendlyWrt 主路由 |
+| --- | --- | --- |
+| 模板 | `env.bypass.example` | `env.gateway.example` |
+| `ROUTER_MODE` | `bypass` | `gateway` |
+| `LAN_IF`、`LAN_IP` 示例 | `eth0`、`10.44.0.11` | `br-lan`、`10.44.0.1` |
+| `IPTABLES_BIN` | `iptables` | `iptables-nft` |
+| `UPSTREAM_GATEWAY` | 示例为上级主路由 `10.44.0.1` | 留空，由宿主机维护 WAN 默认路由 |
+| 客户端默认网关 | 指向旁路由 LAN 地址 | 使用现有主路由 LAN 地址 |
+| 非 TCP 流量 | 内核直接转发，同接口回程使用 MASQUERADE | 交由现有防火墙和 NAT 处理 |
+
+旁路由的 `setup-host.sh` 要求 LAN 接口由 NetworkManager 管理并使用 DHCP。脚本配置 IPv4 转发、关闭 ICMP Redirect，并根据 `UPSTREAM_GATEWAY` 管理默认路由。主路由模式只检查 LAN 地址、IPv4 转发和默认路由。
+
+### 配置并启动
+
+以下命令以 **R4S 主路由、ARM64、v0.1.1** 为例。将两个归档复制到目标机当前目录，保留仓库根目录的 Compose 文件、环境模板及宿主机脚本。
+
+```bash
+docker load -i spider-v0.1.1-linux-arm64.tar
+docker load -i netfilter-v0.1.1-linux-arm64.tar
+cp env.gateway.example .env
+mkdir -p config
+```
+
+将 `.env` 的 `IMAGE_ARCH` 改为 `arm64`，核对 `LAN_IF`、`LAN_IP`、`LAN_CIDR` 和 `ENPROXY_PORT`。将下列最小配置保存为 `config/config.json`。示例默认直连，远端出口可按后文“典型配置”添加。
+
+```json
+{
+  "inbounds": [{
+    "tag": "local-http",
+    "listen": "0.0.0.0:18080",
+    "protocol": "http",
+    "http": { "sniff": true, "auth_required": false }
+  }],
+  "route": [{
+    "type": "proxy",
+    "inbound": ["local-http"],
+    "rule": { "default_outbound": "freedom" }
+  }]
+}
+```
+
+以 root 执行宿主机检查，然后启动两个服务。
+
+```bash
+sh setup-host.sh
+docker compose up -d
+docker compose logs --tail=50 spider netfilter
+```
+
+Compose 从 `./config` 只读挂载到 `/etc/spider`。netfilter 启动时用 TCP 连接 `LAN_IP:ENPROXY_PORT` 检查代理是否已监听，随后为符合条件的 LAN 流量设置 REDIRECT。就绪检查只验证端口可连接。模板通过 `BYPASS_CIDRS` 排除内网等目的网段。默认 `KEEP_FAIL_CLOSED=1`，正常停止 netfilter 时撤销重定向并保留已安装的公网 TCP 防直连规则；主路由规则限定 conntrack 原始方向，以允许 WAN 端口转发的回包继续交由宿主机处理。
+
+### 透明 TCP 如何选择目标
+
+只有开启 `http.sniff` 且内核提供重定向信息的连接才进入透明处理。这个入站须关闭 HTTP 认证并省略 `crypto`。普通客户端仍可在同一端口显式使用 HTTP/CONNECT。若还需要账号认证，可另设一个显式代理入站。
+
+spider 最多读取开头 32 KiB，嗅探期限为 300 ms。识别到 HTTP Host 或 TLS SNI 时用域名匹配路由，否则用原始目标 IP。直连始终拨原始 IP 和端口；HTTP 或 Shadowsocks 上游优先收到嗅探到的域名及原端口。已读取的字节会一并转发。
+
+### 从局域网客户端验证
+
+以下示例使用主路由地址 `10.44.0.1`。在默认网关指向该设备的另一台 LAN 客户端执行。透明测试强制 IPv4，并忽略客户端已有的代理环境变量。
+
+```bash
+# 显式代理
+curl -4 --noproxy '' -x http://10.44.0.1:18080 -I https://www.baidu.com/
+curl -4 --noproxy '' -x http://10.44.0.1:18080 -I https://www.google.com/
+
+# 透明 TCP
+curl -4 --noproxy '*' -I https://www.baidu.com/
+curl -4 --noproxy '*' -I https://www.google.com/
+```
+
+收到目标站响应可验证连通性。要验证透明流量确实进入代理，可在网关查看 `TP_ENPROXY` 链中 REDIRECT 规则的计数是否随新连接增加，例如主路由执行 `iptables-nft -t nat -nvL TP_ENPROXY`。要验证国内直连、国外走远端，还需先配置可达的远端出口和匹配规则。
 
 ## 配置说明
 
@@ -280,7 +324,7 @@ curl -x http://127.0.0.1:18080 -I https://example.com/
 
 上面的带凭据写法**仅用于出站**。入站的 `crypto` 只能设置 `key` 与 `auth_required`。
 
-外层加密采用 `4 字节大端帧长 | 随机 nonce | AES-GCM 密文及认证标签` 的格式，普通数据按不超过 `32 KiB` 的明文分块发送。它是 enproxy 的**自定义协议，不是 TLS**；通信双方必须支持相同封装并使用相同的密钥。它可以与 HTTP 或 Shadowsocks 应用层协议叠加，但不是与任意普通 HTTP/SS 服务直接互通的标准扩展。
+外层加密采用 `4 字节大端帧长 | 随机 nonce | AES-GCM 密文及认证标签` 的格式，普通数据按不超过 `32 KiB` 的明文分块发送。它是 spider 的**自定义协议，不是 TLS**；通信双方必须支持相同封装并使用相同的密钥。它可以与 HTTP 或 Shadowsocks 应用层协议叠加，但不是与任意普通 HTTP/SS 服务直接互通的标准扩展。
 
 ### `http`：HTTP 代理认证
 
@@ -330,7 +374,7 @@ HTTP 上游出站：
 }
 ```
 
-目前支持：`aes-128-gcm`、`aes-256-gcm`、`chacha20-ietf-poly1305`。实现采用传统 Shadowsocks AEAD TCP 格式；Shadowsocks 的 `password` 与 enproxy 外层 `crypto.key` 是两个独立参数。目前没有 Shadowsocks UDP 转发或 Shadowsocks 2022 协议实现。
+目前支持：`aes-128-gcm`、`aes-256-gcm`、`chacha20-ietf-poly1305`。实现采用传统 Shadowsocks AEAD TCP 格式；Shadowsocks 的 `password` 与 spider 外层 `crypto.key` 是两个独立参数。目前没有 Shadowsocks UDP 转发或 Shadowsocks 2022 协议实现。
 
 ### `dns`：缓存
 
@@ -338,7 +382,17 @@ HTTP 上游出站：
 "dns": { "cache_ttl": "5m" }
 ```
 
-`cache_ttl` 使用 Go 的 `time.ParseDuration` 格式，如 `30s`、`5m`、`1h`，且必须大于零。不设置 `dns` 时，不启用 enproxy 内部的 DNS 缓存；系统解析器仍然用于需要解析的主机名。
+`cache_ttl` 使用 Go 的 `time.ParseDuration` 格式，如 `30s`、`5m`、`1h`，且必须大于零。不设置 `dns` 时，不启用 spider 内部的 DNS 缓存；系统解析器仍然用于需要解析的主机名。
+
+DNS 缓存支持可选的 `cache_file` 和 `cache_max_bytes`。相对路径以配置文件目录为基准；设置缓存文件后，默认上限为 1 MiB，显式指定正值时最小为 128 字节。服务启动时载入缓存，运行期间定期保存，关闭时再保存。Compose 的配置目录为只读，需跨容器重建保留缓存时，可为 spider 添加可写挂载，例如 `./data:/var/lib/spider`，并使用以下配置片段。
+
+```json
+"dns": {
+  "cache_ttl": "5m",
+  "cache_file": "/var/lib/spider/dns-cache.json",
+  "cache_max_bytes": 1048576
+}
+```
 
 ## 路由与规则文件
 
@@ -488,7 +542,7 @@ api.example.org
 }
 ```
 
-注意：这是“默认直连，命中规则才走上游”的实现方式，不具备自动识别全部国内/国外网站的能力；分流效果取决于实际规则内容与维护情况。确保 `127.0.0.1:28080` 确实有兼容的 HTTP 代理服务，并避免把 enproxy 的出站指向自己的监听端口形成循环。
+注意：这是“默认直连，命中规则才走上游”的实现方式，不具备自动识别全部国内/国外网站的能力；分流效果取决于实际规则内容与维护情况。确保 `127.0.0.1:28080` 确实有兼容的 HTTP 代理服务，并避免把 spider 的出站指向自己的监听端口形成循环。
 
 ### 方案二：给 HTTP 代理开启用户名密码认证
 
@@ -526,9 +580,9 @@ curl -x http://127.0.0.1:18080 --proxy-user 'alice:REPLACE_WITH_A_STRONG_PASSWOR
 
 ```text
 本地 TCP 客户端
-  -> 127.0.0.1:19000 (本地 enproxy，tcp 入站)
-  -> SERVER_IP:19001 (远端 enproxy，AES-GCM tcp 入站)
-  -> target.example:443 (远端 enproxy 的固定 tcp 出站)
+  -> 127.0.0.1:19000 (本地 spider，tcp 入站)
+  -> SERVER_IP:19001 (远端 spider，AES-GCM tcp 入站)
+  -> target.example:443 (远端 spider 的固定 tcp 出站)
 ```
 
 远端服务器 `server.json`：
@@ -601,7 +655,7 @@ curl -x http://127.0.0.1:18080 --proxy-user 'alice:REPLACE_WITH_A_STRONG_PASSWOR
 
 把 `SERVER_IP` 与 `target.example:443` 改成真实地址，并为**两端**更换相同的强随机密钥。该示例是**固定目标端口转发**，并不会自动识别 HTTP Host、TLS SNI 或其他协议中的动态目标；也不意味着该固定目标一定支持 HTTP 正向代理。
 
-若希望对远端 enproxy 再进行账号认证，请在服务器端 `crypto.auth_required` 设为 `true` 并创建 `crypto_enable: true` 账号；在客户端相应出站 `crypto` 中设为 `true`，同时填写匹配的 `account` / `passwd`。两侧均需使用兼容的加密封装。
+若希望对远端 spider 再进行账号认证，请在服务器端 `crypto.auth_required` 设为 `true` 并创建 `crypto_enable: true` 账号；在客户端相应出站 `crypto` 中设为 `true`，同时填写匹配的 `account` / `passwd`。两侧均需使用兼容的加密封装。
 
 ### 方案四：使用 Shadowsocks 上游
 
@@ -619,7 +673,7 @@ curl -x http://127.0.0.1:18080 --proxy-user 'alice:REPLACE_WITH_A_STRONG_PASSWOR
 }
 ```
 
-然后在 HTTP 或 Shadowsocks 入站的 `proxy` 路由中，将 `default_outbound` 或某条 `policies[].outbound` 设置为 `ss-up`。服务器必须支持相同的传统 AEAD 方法及密码；**无需**再设置外层 `crypto`，除非上游本身是专门支持该扩展的 enproxy 服务。
+然后在 HTTP 或 Shadowsocks 入站的 `proxy` 路由中，将 `default_outbound` 或某条 `policies[].outbound` 设置为 `ss-up`。服务器必须支持相同的传统 AEAD 方法及密码；**无需**再设置外层 `crypto`，除非上游本身是专门支持该扩展的 spider 服务。
 
 ## 认证加密与限速
 
@@ -640,9 +694,10 @@ curl -x http://127.0.0.1:18080 --proxy-user 'alice:REPLACE_WITH_A_STRONG_PASSWOR
 ### DNS 解析
 
 - `OutboundDialer` 先识别字面 IP；字面 IP 直接尝试连接，不执行 DNS 查询。
-- 域名通过 `dns.Resolver` 和系统默认解析器获得候选 IP；多个 IP 从轮换起点依次尝试。
-- 整体连接过程设有约 `10s` 的上下文超时，单次 IP 尝试约 `3s`，系统拨号器还设有 `5s` 超时。
-- 启用 DNS 缓存后，同名查询合并为一次进行中的系统查询；缓存使用配置的 TTL，过期清理周期约 `1min`。
+
+- 域名解析后轮换起始地址。只得到一种地址族时顺序尝试；同时得到 IPv4 和 IPv6 时使用 Happy Eyeballs，另一地址族延迟 250 ms 启动，首选族提前失败时立即回退。
+- DNS 和 TCP 连接共享 10 秒预算。首次查询会合并同名并发请求；缓存过期后，最多可在 24 小时内先返回旧值并在后台刷新。刷新失败后等待 30 秒再重试。
+
 - 当前配置**没有**指定自定义 DNS 服务器、DoH 或 DoT 的字段。
 
 ### 端口与用户流量
@@ -678,54 +733,29 @@ Web 打开时 `listen`、`user` 和 `passwd` 必须有效且非空。WebServer �
 
 ### 日志
 
-`log` 配置支持 `level`、`path`、`access` 字段，并对 `level` 值做合法性校验。不过**当前提供的 `enProxy.go` 入口调用的是 `common.InitLogger("enproxy", "debug")`，并未把 `config.log` 字段传给日志初始化函数**。因此不要认为修改 JSON 的 `log.level`、`log.path` 就一定会改变实际日志输出；在该入口中日志将按硬编码的 `debug` 和文件名 `enproxy` 初始化，并同时输出到控制台（日志文件可打开时）。
-
-入站、出站、路由的创建信息及未引用警告，会在管理器初始化阶段写入日志；代理连接错误也会记录。
+`cmd/spider.go` 调用 `common.InitLogger("", "debug")`，日志以 debug 级别输出到标准输出。JSON 的 `log.level` 会经过校验，当前入口使用固定的日志初始化参数。
 
 ## 项目结构
 
-根据本次提供的源码和已出现的 Go 导入路径，目录职责大致如下（`enProxy.go` 是主程序；上传文本中的 `proxy/` 包文件显示为相对路径）：
-
-```text
-enproxy/
-├── enProxy.go                # main：读取配置路径、处理退出信号
-├── go.mod                    # 构建时需要；本次摘录未附
-├── config.json               # 用户自行提供
-├── rules/                    # 可选：存放本地路由规则文件
-└── proxy/
-    ├── proxy.go              # 版本、共享日志对象
-    ├── manager.go            # 生命周期及模块组装
-    ├── inbound.go            # 监听、连接处理与入站装饰器
-    ├── outbound.go           # 出站标签注册及协议连接
-    ├── outbound_dialer.go    # DNS + TCP 拨号
-    ├── account.go            # 账号管理与认证授权
-    ├── auth.go               # ENPA 报文及加密通道认证
-    ├── common/
-    │   └── logger.go         # 日志格式及初始化
-    ├── config/               # JSON 结构、解析与校验
-    ├── core/                 # 双向复制、限速、AES-GCM、SS AEAD
-    ├── protocol/             # TCP / HTTP / Shadowsocks 协议处理
-    ├── route/
-    │   ├── route.go          # 策略预编译、规则匹配与出站选择
-    │   └── file.go           # 本地 payload YAML / 逐行规则读取
-    ├── dns/
-    │   └── resolver.go       # DNS 解析、缓存与并发合并
-    ├── stat/                 # 流量累计、实时采样和历史统计
-    └── web/                  # 项目依赖该包；本次未附其具体源码
-```
-
-职责划分简述：`config` 负责配置数据而不创建运行服务；`route` 只负责出站标签选择；`dns` 只负责解析；`protocol` 负责协议握手和目标提取；`outbound` 负责实际连接上游；`core` 负责通用流转、加解密与限速；`stat` 负责流量；`ProxyManager` 将这些部件组合起来。
+| 路径 | 职责 |
+| --- | --- |
+| `cmd/spider.go` | 程序入口、配置路径、启动和退出信号 |
+| `proxy/` | 生命周期、进出站、认证、双栈拨号、Linux 原始目标地址 |
+| `proxy/config/`、`proxy/route/` | JSON 校验、规则文件读取和出站选择 |
+| `proxy/protocol/`、`proxy/core/` | 协议处理、透明嗅探、加密、限速和双向转发 |
+| `proxy/dns/`、`proxy/stat/` | DNS 解析与缓存、流量统计 |
+| `proxy/web/` | 管理器引用的 Web 模块，完整构建需要该目录 |
+| `build.sh`、`docker/` | 跨平台编译、镜像构建和 netfilter 入口脚本 |
+| `docker-compose.yml`、`env.*.example`、`setup-host.sh` | 容器编排、网关模式和宿主机准备 |
 
 ## 使用限制与安全建议
 
-- **仅 TCP：** HTTP CONNECT 和 Shadowsocks 当前实现主要是 TCP 流处理；没有实现 SOCKS5、Shadowsocks UDP、透明代理或路由器级流量重定向。
 - **不是完整 Clash 规则引擎：** 文件规则为启动时静态加载的有限子集，不支持在线订阅自动更新；路由不进行 GeoIP/进程识别，也不会为 IP 规则主动解析目标域名。
 - **自定义 AES-GCM 非标准：** 它只适用于相同封装的两端，不能作为任意上游代理的透明加密插件。
 - **敏感配置：** 配置文件中可能有明文密码与对称密钥，请限制文件权限（例如 `chmod 600 config.json`），不要提交到公开仓库。
 - **监听范围：** 示例默认使用回环地址，避免无认证开放代理。确需对外服务时应配合身份认证、防火墙和可信加密传输。
 - **出口协议限制：** 固定 `tcp` 出站不能自动识别目标网站；`freedom` 代表由代理所在设备直接拨号，不表示一定能连通外网。
 - **流量与历史：** 数据保存在内存中；统计的是入站传输字节数，不能等同于应用净载荷或外部计费流量。
-- **源码覆盖：** 本次没有完整 Web 源码、依赖清单和测试报告；README 不宣称已通过端到端兼容性或安全审计。
 
 ## 常见问题
 
@@ -746,11 +776,3 @@ enproxy/
 
 **Q：为什么配置了 `log.level` 但日志级别没变化？**  
 当前提供的主入口将日志初始化参数硬编码为 `debug`，尚未接入 JSON 的日志配置。
-
-**Q：为什么仅设置树莓派为默认网关并不能自动使用本 HTTP 代理？**  
-普通局域网设备发送的流量不是自动符合 HTTP 正向代理协议。需要设备主动设置 HTTP 代理，或者另行部署透明流量转发/协议适配组件；当前源码未实现后者。
-
----
-
-**版本：** `v0.1.0-beta`（以源码中的 `proxy.VERSION` 为准）  
-**文档依据：** 2026-11-19 提供的 enproxy Go 源码摘录；未验证的组件细节均已单独标记。
