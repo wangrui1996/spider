@@ -11,36 +11,36 @@ import (
 // JSON 中仍使用统一的 rule 字段，Go 中根据 Type 保存为具体结构体。
 // Relay 和 Proxy 必须且只能设置与 Type 对应的一项。
 type RouteConfig struct {
-    Type string           `json:"type"`
-    Inbound []string         `json:"inbound,omitempty"`
+    Type string               `json:"type"`
+    Inbound []string          `json:"inbound,omitempty"`
     SourceIP []string         `json:"source_ip,omitempty"`
-    Relay *RelayRuleConfig `json:"-"`
-    Proxy    *ProxyRuleConfig `json:"-"`
+    Relay *RelayRuleConfig    `json:"-"`
+    Proxy *ProxyRuleConfig    `json:"-"`
 }
 
 type RelayRuleConfig struct {
-    Outbound string `json:"outbound"`
+    Outbound string  `json:"outbound"`
 }
 
 type ProxyRuleConfig struct {
     DefaultOutbound string        `json:"default_outbound"`
-    Policies        []ProxyPolicy `json:"policies,omitempty"`
+    Policies []ProxyPolicy        `json:"policies,omitempty"`
 }
 
 // Policies 按配置顺序匹配；同一策略内的 domain 为 OR 关系。
 // domain 匹配域名自身与其子域名；特殊值 "*" 匹配任意目标域名。
 // 未命中时使用 DefaultOutbound。实际匹配逻辑由 route 模块实现。
 type ProxyPolicy struct {
-    Domain   []string `json:"domain"`
+    Domain []string   `json:"domain"`
     Outbound string   `json:"outbound"`
 }
 
 func (c *RouteConfig) UnmarshalJSON(data []byte) error {
     var raw struct {
-        Type     string          `json:"type"`
-        Inbound  []string        `json:"inbound,omitempty"`
+        Type string              `json:"type"`
+        Inbound []string         `json:"inbound,omitempty"`
         SourceIP []string        `json:"source_ip,omitempty"`
-        Rule     json.RawMessage `json:"rule"`
+        Rule json.RawMessage     `json:"rule"`
     }
     if err := decodeRouteJSON(data, &raw); err != nil {
         return err

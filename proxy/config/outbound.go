@@ -5,11 +5,11 @@ import (
 )
 
 type OutboundConfig struct {
-    Tag         string             `json:"tag"`
-    Protocol    string             `json:"protocol"`
-    Server      string             `json:"server"`
-    Crypto      *CryptoConfig      `json:"crypto,omitempty"`
-    HTTP        *HTTPConfig        `json:"http,omitempty"`
+    Tag string                     `json:"tag"`
+    Protocol string                `json:"protocol"`
+    Server string                  `json:"server"`
+    Crypto *CryptoConfig           `json:"crypto,omitempty"`
+    HTTP *HTTPConfig               `json:"http,omitempty"`
     Shadowsocks *ShadowsocksConfig `json:"shadowsocks,omitempty"`
 }
 

@@ -3,8 +3,8 @@ package config
 import "fmt"
 
 type RateLimitConfig struct {
-    UploadKbps   int `json:"up_kbps"`
-    DownloadKbps int `json:"down_kbps"`
+    UploadKbps int      `json:"up_kbps"`
+    DownloadKbps int    `json:"down_kbps"`
 }
 
 func (c *RateLimitConfig) Validate() error {

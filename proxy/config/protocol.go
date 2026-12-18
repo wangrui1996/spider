@@ -5,17 +5,17 @@ import "fmt"
 // HTTPConfig 配置 HTTP 代理；HTTPS 目标通过 CONNECT 隧道访问。
 // 入站账号来自 accounts；出站账号只用于登录上游。
 type HTTPConfig struct {
-    AuthRequired bool   `json:"auth_required"`
-    Account      string `json:"account,omitempty"`
-    Passwd       string `json:"passwd,omitempty"`
-    Sniff        bool   `json:"sniff,omitempty"` // 仅入站: 同端口兼容 HTTP 代理与 NAT 透明 TCP 嗅探
+    AuthRequired bool    `json:"auth_required"`
+    Account string       `json:"account,omitempty"`
+    Passwd string        `json:"passwd,omitempty"`
+    Sniff bool           `json:"sniff,omitempty"` // 仅入站: 同端口兼容 HTTP 代理与 NAT 透明 TCP 嗅探
 }
 
 // Shadowsocks 自带密码认证，与外层 crypto 独立，可同时配置。
 // 此处采用传统 AEAD 方法，不定义额外的用户名认证扩展。
 type ShadowsocksConfig struct {
-    Method   string `json:"method"`
-    Password string `json:"password"`
+    Method   string    `json:"method"`
+    Password string    `json:"password"`
 }
 
 func (c *ShadowsocksConfig) Validate() error {

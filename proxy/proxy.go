@@ -1,7 +1,7 @@
 package proxy
 
 import (
-	"wangjui.com/spider/proxy/common"
+    "wangjui.com/spider/proxy/common"
 )
 
 var Logger = common.Log

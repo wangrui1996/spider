@@ -9,24 +9,24 @@ import (
 
 // Rule 描述同一组入口的路由。Outbound 是固定 TCP 出口或代理默认出口。
 type Rule struct {
-    Type     string
+    Type string
     Inbounds []string
     SourceIP []string
-    sources  []netip.Prefix
+    sources []netip.Prefix
     Outbound string
     Policies []Policy
 }
 
 type Policy struct {
-    Domains  []string
+    Domains []string
     Outbound string
 
     // 规则仅在初始化时编译；请求匹配不遍历文件中的域名。
-    exact  map[string]struct{}
+    exact map[string]struct{}
     suffix map[string]struct{}
-    ips    map[netip.Addr]struct{}
-    cidrs  map[int]map[netip.Addr]struct{}
-    any    bool
+    ips map[netip.Addr]struct{}
+    cidrs map[int]map[netip.Addr]struct{}
+    any bool
 }
 
 // Manager 保存已编译规则，仅向调用方返回标签。

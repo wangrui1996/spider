@@ -18,10 +18,10 @@ import (
 // HTTP implements the inbound HTTP forward proxy: ordinary HTTP requests
 // and HTTPS CONNECT tunnels. No TLS interception is performed.
 type HTTP struct {
-    Inbound    InboundOptions
-    Routes     Resolver
-    Outbounds  HTTPOutbounds
-    Relay      RelayFunc
+    Inbound InboundOptions
+    Routes Resolver
+    Outbounds HTTPOutbounds
+    Relay RelayFunc
     transports sync.Map // map[OutboundTag]*http.Transport, shared by concurrent sessions
 }
 

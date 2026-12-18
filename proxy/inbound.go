@@ -17,27 +17,27 @@ import (
 
 // Proxy 管理一个入站监听端口及其连接的公共处理逻辑。
 type Proxy struct {
-    inbound        config.InboundConfig
+    inbound config.InboundConfig
     accountManager *AccountManager
-    handler        protocol.Handler
+    handler protocol.Handler
 
     portRateLimit *core.RateLimit
-    traffic       *stat.Traffic
-    trafficMgr    *stat.Manager
+    traffic *stat.Traffic
+    trafficMgr *stat.Manager
 
-    lifecycleMu   sync.Mutex
-    started       bool
-    closed        bool
-    closeOnce     sync.Once
-    workers       sync.WaitGroup
-    serveDone     chan struct{}
-    runErr        error
-    listener      net.Listener
-    stopCh        chan struct{}
-    ctx           context.Context
-    cancel        context.CancelFunc
+    lifecycleMu sync.Mutex
+    started bool
+    closed bool
+    closeOnce sync.Once
+    workers sync.WaitGroup
+    serveDone chan struct{}
+    runErr error
+    listener net.Listener
+    stopCh chan struct{}
+    ctx context.Context
+    cancel context.CancelFunc
     connectionsMu sync.Mutex
-    connections   map[net.Conn]struct{}
+    connections map[net.Conn]struct{}
 }
 
 // NewProxy 使用 ProxyManager 创建的具体组件组装一个入站监听器。

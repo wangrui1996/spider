@@ -5,13 +5,13 @@ import (
 )
 
 type InboundConfig struct {
-    Tag         string             `json:"tag"`
-    Listen      string             `json:"listen"`
-    Protocol    string             `json:"protocol"`
-    Crypto      *CryptoConfig      `json:"crypto,omitempty"`
-    HTTP        *HTTPConfig        `json:"http,omitempty"`
-    Shadowsocks *ShadowsocksConfig `json:"shadowsocks,omitempty"`
-    RateLimit   RateLimitConfig    `json:"rate_limit"`
+    Tag string                      `json:"tag"`
+    Listen string                   `json:"listen"`
+    Protocol string                 `json:"protocol"`
+    Crypto *CryptoConfig            `json:"crypto,omitempty"`
+    HTTP *HTTPConfig                `json:"http,omitempty"`
+    Shadowsocks *ShadowsocksConfig  `json:"shadowsocks,omitempty"`
+    RateLimit RateLimitConfig       `json:"rate_limit"`
 }
 
 func (c *InboundConfig) Validate() error {

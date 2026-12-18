@@ -13,11 +13,11 @@ import (
 // Shadowsocks is an inbound classic AEAD Shadowsocks TCP server.
 // Routing is shared with HTTP; UDP ASSOCIATE/relay is a separate feature.
 type Shadowsocks struct {
-    Inbound   InboundOptions
-    Routes    Resolver
+    Inbound InboundOptions
+    Routes Resolver
     Outbounds OutboundConnector
-    Relay     RelayFunc
-    cipher    *core.ShadowsocksCipher
+    Relay RelayFunc
+    cipher *core.ShadowsocksCipher
 }
 
 func NewShadowsocks(in InboundOptions, routes Resolver, outbounds OutboundConnector, relay RelayFunc) (*Shadowsocks, error) {

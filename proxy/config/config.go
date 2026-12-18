@@ -6,32 +6,32 @@ import (
 
 // Config 是 spider 的完整运行配置。
 type Config struct {
-    Log       LogConfig        `json:"log"`
-    Inbounds  []InboundConfig  `json:"inbounds"`
-    DNS       *DNSConfig       `json:"dns,omitempty"`
-    Web       WebConfig        `json:"web"`
+    Log LogConfig              `json:"log"`
+    Inbounds []InboundConfig   `json:"inbounds"`
+    DNS *DNSConfig             `json:"dns,omitempty"`
+    Web WebConfig              `json:"web"`
     Outbounds []OutboundConfig `json:"outbounds"`
-    Accounts  []AccountConfig  `json:"accounts"`
-    Route     []RouteConfig    `json:"route"`
+    Accounts []AccountConfig   `json:"accounts"`
+    Route []RouteConfig        `json:"route"`
 }
 
 type LogConfig struct {
-    Level  string `json:"level"`
-    Path   string `json:"path"`
-    Access string `json:"access"`
+    Level string   `json:"level"`
+    Path string    `json:"path"`
+    Access string  `json:"access"`
 }
 
 type DNSConfig struct {
-    CacheTTL      string `json:"cache_ttl"`
-    CacheFile     string `json:"cache_file,omitempty"`
+    CacheTTL string      `json:"cache_ttl"`
+    CacheFile string     `json:"cache_file,omitempty"`
     CacheMaxBytes int64  `json:"cache_max_bytes,omitempty"`
 }
 
 type WebConfig struct {
     Enabled bool   `json:"enabled"`
-    Listen  string `json:"listen"`
-    User    string `json:"user"`
-    Passwd  string `json:"passwd"`
+    Listen string  `json:"listen"`
+    User string    `json:"user"`
+    Passwd string  `json:"passwd"`
 }
 
 func (cfg *Config) Validate() error {

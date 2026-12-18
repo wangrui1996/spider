@@ -15,18 +15,18 @@ import (
 )
 
 type ProxyManager struct {
-    proxies   []*Proxy
-    mu        sync.Mutex
-    started   bool
-    closed    bool
+    proxies []*Proxy
+    mu sync.Mutex
+    started bool
+    closed bool
     closeOnce sync.Once
-    done      chan struct{}
-    runErr    error
+    done chan struct{}
+    runErr error
 
     accountManager *AccountManager
-    routeManager   *route.Manager
+    routeManager *route.Manager
     trafficManager *stat.Manager
-    dnsResolver    *dns.Resolver
+    dnsResolver *dns.Resolver
 
     webServer *web.WebServer
 }
