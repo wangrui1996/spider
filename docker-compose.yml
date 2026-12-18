@@ -6,7 +6,7 @@ services:
     restart: unless-stopped
     network_mode: host
     dns:
-      - 10.44.0.1
+      - 10.10.0.1
     volumes:
       - ./config:/etc/spider:ro
 

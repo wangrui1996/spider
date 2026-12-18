@@ -146,9 +146,9 @@ curl -x http://127.0.0.1:18080 -I https://example.com/
 | --- | --- | --- |
 | 模板 | `env.bypass.example` | `env.gateway.example` |
 | `ROUTER_MODE` | `bypass` | `gateway` |
-| `LAN_IF`、`LAN_IP` 示例 | `eth0`、`10.44.0.11` | `br-lan`、`10.44.0.1` |
+| `LAN_IF`、`LAN_IP` 示例 | `eth0`、`10.10.0.2` | `br-lan`、`10.10.0.1` |
 | `IPTABLES_BIN` | `iptables` | `iptables-nft` |
-| `UPSTREAM_GATEWAY` | 示例为上级主路由 `10.44.0.1` | 留空，由宿主机维护 WAN 默认路由 |
+| `UPSTREAM_GATEWAY` | 示例为上级主路由 `10.10.0.1` | 留空，由宿主机维护 WAN 默认路由 |
 | 客户端默认网关 | 指向旁路由 LAN 地址 | 使用现有主路由 LAN 地址 |
 | 非 TCP 流量 | 内核直接转发，同接口回程使用 MASQUERADE | 交由现有防火墙和 NAT 处理 |
 
@@ -201,12 +201,12 @@ spider 最多读取开头 32 KiB，嗅探期限为 300 ms。识别到 HTTP Host 
 
 ### 从局域网客户端验证
 
-以下示例使用主路由地址 `10.44.0.1`。在默认网关指向该设备的另一台 LAN 客户端执行。透明测试强制 IPv4，并忽略客户端已有的代理环境变量。
+以下示例使用主路由地址 `10.10.0.1`。在默认网关指向该设备的另一台 LAN 客户端执行。透明测试强制 IPv4，并忽略客户端已有的代理环境变量。
 
 ```bash
 # 显式代理
-curl -4 --noproxy '' -x http://10.44.0.1:18080 -I https://www.baidu.com/
-curl -4 --noproxy '' -x http://10.44.0.1:18080 -I https://www.google.com/
+curl -4 --noproxy '' -x http://10.10.0.1:18080 -I https://www.baidu.com/
+curl -4 --noproxy '' -x http://10.10.0.1:18080 -I https://www.google.com/
 
 # 透明 TCP
 curl -4 --noproxy '*' -I https://www.baidu.com/
