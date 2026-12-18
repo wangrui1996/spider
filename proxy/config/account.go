@@ -5,11 +5,11 @@ import (
 )
 
 type AccountConfig struct {
-    Name         string          `json:"name"`
-    Password     string          `json:"password"`
+    Name string                  `json:"name"`
+    Password string              `json:"password"`
     CryptoEnable bool            `json:"crypto_enable"`
-    ProxyEnable  bool            `json:"proxy_enable"`
-    RateLimit    RateLimitConfig `json:"rate_limit"`
+    ProxyEnable bool             `json:"proxy_enable"`
+    RateLimit RateLimitConfig    `json:"rate_limit"`
 }
 
 func (c *AccountConfig) Validate() error {

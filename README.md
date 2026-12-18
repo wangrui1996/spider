@@ -2,7 +2,7 @@
 
 spider 是使用 Go 编写的多入站、多出站 TCP 代理。应用可以显式使用 HTTP/CONNECT 或 Shadowsocks，也可以由 Linux 网关将局域网 IPv4 TCP 连接重定向到同一个 HTTP 入站。UDP、ICMP 等非 TCP 流量由宿主机转发。
 
-**版本** `v0.1.1`
+**版本** `v0.1.2`
 
 ## 目录
 
@@ -72,7 +72,7 @@ go build -o spider ./cmd
 
 ### 构建发布产物
 
-在 x86-64 构建机安装 Bash、Go、Docker Engine 和 Buildx，并确保构建器能执行 Linux ARM64 镜像的构建步骤。运行一次脚本即生成下表全部产物。脚本默认版本为 `v0.1.1`，可通过环境变量 `VERSION` 设置镜像标签和归档名。
+在 x86-64 构建机安装 Bash、Go、Docker Engine 和 Buildx，并确保构建器能执行 Linux ARM64 镜像的构建步骤。运行一次脚本即生成下表全部产物。脚本默认版本为 `v0.1.2`，可通过环境变量 `VERSION` 设置镜像标签和归档名。
 
 ```bash
 bash build.sh
@@ -80,8 +80,8 @@ bash build.sh
 
 | 目标平台 | 可执行文件（build/cmd/） | Docker 归档（build/images/） |
 | --- | --- | --- |
-| Linux x64 | `spider-linux-x64` | `spider-v0.1.1-linux-x64.tar`、`netfilter-v0.1.1-linux-x64.tar` |
-| Linux ARM64 | `spider-linux-arm64` | `spider-v0.1.1-linux-arm64.tar`、`netfilter-v0.1.1-linux-arm64.tar` |
+| Linux x64 | `spider-linux-x64` | `spider-v0.1.2-linux-x64.tar`、`netfilter-v0.1.2-linux-x64.tar` |
+| Linux ARM64 | `spider-linux-arm64` | `spider-v0.1.2-linux-arm64.tar`、`netfilter-v0.1.2-linux-arm64.tar` |
 | Windows x64 | `spider-windows-x64.exe` | — |
 | Windows ARM64 | `spider-windows-arm64.exe` | — |
 
@@ -146,9 +146,9 @@ curl -x http://127.0.0.1:18080 -I https://example.com/
 | --- | --- | --- |
 | 模板 | `env.bypass.example` | `env.gateway.example` |
 | `ROUTER_MODE` | `bypass` | `gateway` |
-| `LAN_IF`、`LAN_IP` 示例 | `eth0`、`10.44.0.11` | `br-lan`、`10.44.0.1` |
+| `LAN_IF`、`LAN_IP` 示例 | `eth0`、`10.10.0.2` | `br-lan`、`10.10.0.1` |
 | `IPTABLES_BIN` | `iptables` | `iptables-nft` |
-| `UPSTREAM_GATEWAY` | 示例为上级主路由 `10.44.0.1` | 留空，由宿主机维护 WAN 默认路由 |
+| `UPSTREAM_GATEWAY` | 示例为上级主路由 `10.10.0.1` | 留空，由宿主机维护 WAN 默认路由 |
 | 客户端默认网关 | 指向旁路由 LAN 地址 | 使用现有主路由 LAN 地址 |
 | 非 TCP 流量 | 内核直接转发，同接口回程使用 MASQUERADE | 交由现有防火墙和 NAT 处理 |
 
@@ -156,11 +156,11 @@ curl -x http://127.0.0.1:18080 -I https://example.com/
 
 ### 配置并启动
 
-以下命令以 **R4S 主路由、ARM64、v0.1.1** 为例。将两个归档复制到目标机当前目录，保留仓库根目录的 Compose 文件、环境模板及宿主机脚本。
+以下命令以 **R4S 主路由、ARM64、v0.1.2** 为例。将两个归档复制到目标机当前目录，保留仓库根目录的 Compose 文件、环境模板及宿主机脚本。
 
 ```bash
-docker load -i spider-v0.1.1-linux-arm64.tar
-docker load -i netfilter-v0.1.1-linux-arm64.tar
+docker load -i spider-v0.1.2-linux-arm64.tar
+docker load -i netfilter-v0.1.2-linux-arm64.tar
 cp env.gateway.example .env
 mkdir -p config
 ```
@@ -201,12 +201,12 @@ spider 最多读取开头 32 KiB，嗅探期限为 300 ms。识别到 HTTP Host 
 
 ### 从局域网客户端验证
 
-以下示例使用主路由地址 `10.44.0.1`。在默认网关指向该设备的另一台 LAN 客户端执行。透明测试强制 IPv4，并忽略客户端已有的代理环境变量。
+以下示例使用主路由地址 `10.10.0.1`。在默认网关指向该设备的另一台 LAN 客户端执行。透明测试强制 IPv4，并忽略客户端已有的代理环境变量。
 
 ```bash
 # 显式代理
-curl -4 --noproxy '' -x http://10.44.0.1:18080 -I https://www.baidu.com/
-curl -4 --noproxy '' -x http://10.44.0.1:18080 -I https://www.google.com/
+curl -4 --noproxy '' -x http://10.10.0.1:18080 -I https://www.baidu.com/
+curl -4 --noproxy '' -x http://10.10.0.1:18080 -I https://www.google.com/
 
 # 透明 TCP
 curl -4 --noproxy '*' -I https://www.baidu.com/

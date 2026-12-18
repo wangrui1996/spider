@@ -1,27 +1,40 @@
 package protocol
 
 import (
-	"context"
-	"errors"
-	"fmt"
-	"io"
-	"net"
-	"net/http"
+    "context"
+    "errors"
+    "fmt"
+    "io"
+    "net"
+    "net/http"
+    "net/netip"
 )
+
+type sourceIPKey struct{}
+
+// WithSourceIP 保存原始 TCP 对端地址，供协议解析完成后选路。
+func WithSourceIP(ctx context.Context, ip netip.Addr) context.Context {
+    return context.WithValue(ctx, sourceIPKey{}, ip)
+}
+
+func sourceIPFromContext(ctx context.Context) netip.Addr {
+    ip, _ := ctx.Value(sourceIPKey{}).(netip.Addr)
+    return ip
+}
 
 // Resolver selects an outbound after the client protocol has provided a target hostname.
 type Resolver interface {
-	ResolveProxy(inboundTag, hostname string) (string, error)
+    ResolveProxy(inboundTag string, sourceIP netip.Addr, hostname string) (string, error)
 }
 
 // OutboundConnector opens a routed stream and preserves bytes read ahead by a handshake.
 type OutboundConnector interface {
-	Connect(ctx context.Context, tag, target string) (net.Conn, io.Reader, error)
+    Connect(ctx context.Context, tag, target string) (net.Conn, io.Reader, error)
 }
 
 type HTTPOutbounds interface {
-	OutboundConnector
-	NewHTTPTransport(tag string) (*http.Transport, error)
+    OutboundConnector
+    NewHTTPTransport(tag string) (*http.Transport, error)
 }
 
 // ErrBlackhole tells the inbound handler to close silently.
@@ -40,53 +53,53 @@ type AuthenticateFunc func(username, password string) (reset func(), err error)
 
 // Handler represents a protocol-specific inbound connection handler.
 type Handler interface {
-	Handle(ctx context.Context, conn net.Conn, auth AuthenticateFunc) error
+    Handle(ctx context.Context, conn net.Conn, auth AuthenticateFunc) error
 }
 
 // InboundOptions contains only the settings consumed by protocol handlers.
 // File parsing, defaults and validation remain in the assembly/config layer.
 type InboundOptions struct {
-	Tag         string
-	Protocol    string
-	HTTP        *HTTPOptions
-	Shadowsocks *ShadowsocksOptions
+    Tag         string
+    Protocol    string
+    HTTP        *HTTPOptions
+    Shadowsocks *ShadowsocksOptions
 }
 
 // HTTPOptions describes protocol authentication, independent of file formats.
 type HTTPOptions struct {
-	AuthRequired bool
-	Account      string
-	Passwd       string
-	Sniff        bool
+    AuthRequired bool
+    Account      string
+    Passwd       string
+    Sniff        bool
 }
 
 type ShadowsocksOptions struct {
-	Method   string
-	Password string
+    Method   string
+    Password string
 }
 
 // Outbound contains the application protocol parameters for one upstream server.
 type Outbound struct {
-	Server      string
-	HTTP        *HTTPOptions
-	Shadowsocks *ShadowsocksOptions
+    Server      string
+    HTTP        *HTTPOptions
+    Shadowsocks *ShadowsocksOptions
 }
 
 type Router interface {
-	Resolver
-	RelayResolver
+    Resolver
+    RelayResolver
 }
 
 // NewHandler selects the inbound application protocol once when the listener is built.
 func NewHandler(in InboundOptions, routes Router, outbounds HTTPOutbounds, relay RelayFunc) (Handler, error) {
-	switch in.Protocol {
-	case "tcp":
-		return NewTCP(in, routes, outbounds, relay)
-	case "http":
-		return NewHTTP(in, routes, outbounds, relay)
-	case "shadowsocks":
-		return NewShadowsocks(in, routes, outbounds, relay)
-	default:
-		return nil, fmt.Errorf("inbound %q: unsupported protocol %q", in.Tag, in.Protocol)
-	}
+    switch in.Protocol {
+    case "tcp":
+        return NewTCP(in, routes, outbounds, relay)
+    case "http":
+        return NewHTTP(in, routes, outbounds, relay)
+    case "shadowsocks":
+        return NewShadowsocks(in, routes, outbounds, relay)
+    default:
+        return nil, fmt.Errorf("inbound %q: unsupported protocol %q", in.Tag, in.Protocol)
+    }
 }
